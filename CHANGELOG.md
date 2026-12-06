@@ -1,6 +1,6 @@
 # Change Logs
 
-## master
+## v0.7.0
 
  - features:
    - `options.merges` for xlsx output: merged cells in SheetJS `!merges` format, for both engines.
