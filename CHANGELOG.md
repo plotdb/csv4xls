@@ -1,5 +1,17 @@
 # Change Logs
 
+## v0.7.0
+
+ - features:
+   - `options.merges` for xlsx output: merged cells in SheetJS `!merges` format, for both engines.
+   - `options.headerRows`: style leading rows as header ( bold, centered, wrapped ). builtin engine only.
+   - `options.freeze`: frozen rows / columns. builtin engine only.
+   - `options.colWidths`: column widths, or `auto` to fit header text. builtin engine only.
+   - `headerFromPaths(paths)`: multi-level header rows and merges from column paths.
+ - tweaks:
+   - demo page: multi-level header sample with toggles for each option.
+   - tests for freeze, header row heights, sheetjs merges and `toBlob` options.
+
 ## v0.6.0
 
  - features:
