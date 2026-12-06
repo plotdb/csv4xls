@@ -16,6 +16,29 @@ parse-option = (opt = {}) ->
   engine: if opt.engine == \sheetjs => \sheetjs else \builtin
 
 obj = do
+  # header rows from column paths ( e.g., `[成員, 第 1 位, 姓名]` ), with `merges` ready for `options.merges`.
+  # - adjacent columns sharing the same prefix are merged horizontally, except their last level,
+  #   since columns with identical paths are still different columns.
+  # - the last level spans down to the bottom row if the path is shorter than the deepest one.
+  # merged cells other than the top left one are left empty.
+  header-from-paths: (paths) ->
+    depth = Math.max.apply Math, [1] ++ paths.map(-> it.length)
+    rows = [[] for i from 0 til depth]
+    merges = []
+    for p, c in paths
+      for r from 0 til depth => rows[r][c] = if r < p.length => p[r] else ''
+      if p.length and p.length < depth => merges.push {s: {r: p.length - 1, c}, e: {r: depth - 1, c}}
+    same = (a, b, r) -> a.length > r + 1 and b.length > r + 1 and [0 to r].every (i) -> a[i] == b[i]
+    for r from 0 til depth
+      c = 0
+      while c < paths.length
+        e = c
+        while e + 1 < paths.length and same(paths[c], paths[e + 1], r) => e++
+        if e > c =>
+          merges.push {s: {r, c}, e: {r, c: e}}
+          for i from c + 1 to e => rows[r][i] = ''
+        c = e + 1
+    {rows, merges}
   to-string: (data, delimiter = '\t') ->
     str = data.map((d,i) -> d.map((v,j) -> "#v").join(delimiter)).join('\r\n')
     str = data
@@ -37,9 +60,9 @@ obj = do
   # `engine: 'sheetjs'` is given, in which case the global XLSX is required.
   to-xlsx: (data, options = {}) ->
     {force-text, engine} = parse-option options
-    if engine != \sheetjs => return xlsx data, {force-text, sheet-name: options.sheet-name}
+    if engine != \sheetjs => return xlsx data, {force-text} <<< options{sheet-name, merges, header-rows, freeze, col-widths}
     if !has-xlsx! => throw new Error("XLSX module not found. Please include xlsx.js in your project.")
-    workbook = obj.to-workbook data, {force-text}
+    workbook = obj.to-workbook data, {force-text, merges: options.merges}
     new Uint8Array(XLSX.write(workbook, {type: 'array', bookType: 'xlsx'}))
   # sheetjs workbook object, for callers that want to post-process it.
   to-workbook: (data, options = {}) ->
@@ -58,6 +81,8 @@ obj = do
           if worksheet[addr]?
             worksheet[addr].t = \s
     
+    # header style and freeze need sheetjs pro, so only merges are supported here.
+    if options.merges and options.merges.length => worksheet['!merges'] = options.merges
     XLSX.utils.book_append_sheet(workbook, worksheet, "Sheet1")
     return workbook
   to-blob: (data, options = {delimiter: undefined, format: 'auto', force-text: true}) ->

@@ -1,5 +1,5 @@
 (function(){
-var crcTable, crc32, utf8, esc, colName, sheetName, cell, sheetXml, files, zip, xlsx;
+var crcTable, crc32, utf8, esc, colName, sheetName, cell, textWidth, colWidths, rowHeights, rangeRef, validMerges, sheetXml, files, zip, xlsx;
 crcTable = function(){
   var ret, i$, n, c, j$, _;
   ret = new Uint32Array(256);
@@ -74,48 +74,225 @@ sheetName = function(name){
     return 'Sheet1';
   }
 };
-cell = function(v, ref, forceText){
-  var s;
+cell = function(v, ref, forceText, style){
+  var s, str;
+  s = style ? " s=\"" + style + "\"" : '';
   if (v == null || v === '') {
-    return '';
+    return style ? "<c r=\"" + ref + "\"" + s + "/>" : '';
   }
   if (!forceText) {
     if (typeof v === 'number') {
       if (!isFinite(v)) {
         return '';
       }
-      return "<c r=\"" + ref + "\"><v>" + v + "</v></c>";
+      return "<c r=\"" + ref + "\"" + s + "><v>" + v + "</v></c>";
     }
     if (typeof v === 'boolean') {
-      return "<c r=\"" + ref + "\" t=\"b\"><v>" + (v ? 1 : 0) + "</v></c>";
+      return "<c r=\"" + ref + "\"" + s + " t=\"b\"><v>" + (v ? 1 : 0) + "</v></c>";
     }
   }
-  s = v instanceof Date
+  str = v instanceof Date
     ? v.toISOString()
     : '' + v;
-  return "<c r=\"" + ref + "\" t=\"inlineStr\"><is><t xml:space=\"preserve\">" + esc(s) + "</t></is></c>";
+  return "<c r=\"" + ref + "\"" + s + " t=\"inlineStr\"><is><t xml:space=\"preserve\">" + esc(str) + "</t></is></c>";
 };
-sheetXml = function(data, forceText){
-  var rows, res$, i$, len$, i, row, cells, res1$, j$, ref$, len1$, j, v, width, dimension;
+textWidth = function(v){
+  var str;
+  str = v != null ? '' + v : '';
+  return str.split('\n').reduce(function(acc, line){
+    var w, i$, len$, ch;
+    w = 0;
+    for (i$ = 0, len$ = line.length; i$ < len$; ++i$) {
+      ch = line[i$];
+      w += ch.charCodeAt(0) > 0x2e7f ? 2 : 1;
+    }
+    return Math.max(acc, w);
+  }, 0);
+};
+colWidths = function(data, arg$){
+  var colWidths, headerRows, ref$, merges, width, spanned, i$, len$, m, j$, to$, r, rows, c, w, results$ = [];
+  colWidths = arg$.colWidths, headerRows = (ref$ = arg$.headerRows) != null ? ref$ : 0, merges = (ref$ = arg$.merges) != null
+    ? ref$
+    : [];
+  if (Array.isArray(colWidths)) {
+    return colWidths;
+  }
+  if (colWidths !== 'auto') {
+    return null;
+  }
+  width = data.reduce(function(acc, row){
+    return Math.max(acc, (row || []).length);
+  }, 0);
+  spanned = {};
+  for (i$ = 0, len$ = merges.length; i$ < len$; ++i$) {
+    m = merges[i$];
+    if (m.e.c > m.s.c) {
+      for (j$ = m.s.r, to$ = m.e.r; j$ <= to$; ++j$) {
+        r = j$;
+        spanned[r + "," + m.s.c] = true;
+      }
+    }
+  }
+  rows = data.slice(0, headerRows || 1);
+  for (i$ = 0; i$ < width; ++i$) {
+    c = i$;
+    w = rows.reduce(fn$, 0);
+    results$.push(Math.min(40, Math.max(8, w + 2)));
+  }
+  return results$;
+  function fn$(acc, row, r){
+    if (spanned[r + "," + c]) {
+      return acc;
+    } else {
+      return Math.max(acc, textWidth((row || [])[c]));
+    }
+  }
+};
+rowHeights = function(data, arg$){
+  var headerRows, widths, merges, line, hs, res$, i$, r, span, len$, m, cells, j$, ref$, c, v, w, lines, ref1$, s, e, h, have;
+  headerRows = arg$.headerRows, widths = arg$.widths, merges = arg$.merges;
+  line = 15;
+  res$ = [];
+  for (i$ = 0; i$ < headerRows; ++i$) {
+    r = i$;
+    res$.push(line);
+  }
+  hs = res$;
+  span = {};
+  for (i$ = 0, len$ = merges.length; i$ < len$; ++i$) {
+    m = merges[i$];
+    span[m.s.r + "," + m.s.c] = m;
+  }
+  cells = [];
+  for (i$ = 0; i$ < headerRows; ++i$) {
+    r = i$;
+    for (j$ = 0, len$ = (ref$ = data[r] || []).length; j$ < len$; ++j$) {
+      c = j$;
+      v = ref$[j$];
+      if (v != null && v !== '') {
+        m = span[r + "," + c] || {
+          s: {
+            r: r,
+            c: c
+          },
+          e: {
+            r: r,
+            c: c
+          }
+        };
+        w = (fn$()).reduce(fn1$, 0);
+        lines = Math.min(6, (ref1$ = Math.ceil(textWidth(v) / Math.max(1, w - 1))) > 1 ? ref1$ : 1);
+        cells.push({
+          s: m.s.r,
+          e: Math.min(m.e.r, headerRows - 1),
+          h: lines * line
+        });
+      }
+    }
+  }
+  cells.sort(function(a, b){
+    return (a.e - a.s) - (b.e - b.s);
+  });
+  for (i$ = 0, len$ = cells.length; i$ < len$; ++i$) {
+    ref$ = cells[i$], s = ref$.s, e = ref$.e, h = ref$.h;
+    have = (fn2$()).reduce(fn3$, 0);
+    if (have < h) {
+      hs[e] += h - have;
+    }
+  }
+  return hs;
+  function fn$(){
+    var i$, to$, results$ = [];
+    for (i$ = m.s.c, to$ = m.e.c; i$ <= to$; ++i$) {
+      results$.push(i$);
+    }
+    return results$;
+  }
+  function fn1$(a, i){
+    return a + (widths[i] || 8);
+  }
+  function fn2$(){
+    var i$, to$, results$ = [];
+    for (i$ = s, to$ = e; i$ <= to$; ++i$) {
+      results$.push(i$);
+    }
+    return results$;
+  }
+  function fn3$(a, r){
+    return a + hs[r];
+  }
+};
+rangeRef = function(arg$){
+  var s, e;
+  s = arg$.s, e = arg$.e;
+  return colName(s.c) + "" + (s.r + 1) + ":" + colName(e.c) + (e.r + 1);
+};
+validMerges = function(merges){
+  merges == null && (merges = []);
+  return merges.filter(function(it){
+    return it && it.s && it.e && (it.e.r > it.s.r || it.e.c > it.s.c);
+  });
+};
+sheetXml = function(data, arg$){
+  var ref$, forceText, headerRows, ref1$, merges, freeze, cw, width, ws, hs, rows, res$, i$, len$, i, row, style, len, cells, res1$, j$, j, ht, dimension, views, r, c, pane, split, cols, ms, mergeCells;
+  ref$ = arg$ != null
+    ? arg$
+    : {}, forceText = ref$.forceText, headerRows = (ref1$ = ref$.headerRows) != null ? ref1$ : 0, merges = ref$.merges, freeze = ref$.freeze, cw = ref$.colWidths;
+  width = data.reduce(function(acc, row){
+    return Math.max(acc, (row || []).length);
+  }, 0);
+  ws = colWidths(data, {
+    colWidths: cw,
+    headerRows: headerRows,
+    merges: merges || []
+  });
+  hs = ws && headerRows
+    ? rowHeights(data, {
+      headerRows: headerRows,
+      widths: ws,
+      merges: validMerges(merges)
+    })
+    : [];
   res$ = [];
   for (i$ = 0, len$ = data.length; i$ < len$; ++i$) {
     i = i$;
     row = data[i$];
+    style = i < headerRows ? 1 : 0;
+    len = style
+      ? width
+      : (row || []).length;
     res1$ = [];
-    for (j$ = 0, len1$ = (ref$ = row || []).length; j$ < len1$; ++j$) {
+    for (j$ = 0; j$ < len; ++j$) {
       j = j$;
-      v = ref$[j$];
-      res1$.push(cell(v, colName(j) + (i + 1), forceText));
+      res1$.push(cell((row || [])[j], colName(j) + (i + 1), forceText, style));
     }
     cells = res1$;
-    res$.push("<row r=\"" + (i + 1) + "\">" + cells.join('') + "</row>");
+    ht = hs[i] ? " ht=\"" + hs[i] + "\" customHeight=\"1\"" : '';
+    res$.push("<row r=\"" + (i + 1) + "\"" + ht + ">" + cells.join('') + "</row>");
   }
   rows = res$;
-  width = data.reduce(function(acc, row){
-    return Math.max(acc, (row || []).length);
-  }, 0);
   dimension = data.length && width ? "<dimension ref=\"A1:" + colName(width - 1) + data.length + "\"/>" : "<dimension ref=\"A1\"/>";
-  return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" + dimension + "<sheetData>" + rows.join('') + "</sheetData></worksheet>";
+  views = !(freeze && (freeze.row || freeze.col))
+    ? ''
+    : (ref$ = [freeze.row || 0, freeze.col || 0], r = ref$[0], c = ref$[1], pane = r && c
+      ? 'bottomRight'
+      : r ? 'bottomLeft' : 'topRight', split = (c ? " xSplit=\"" + c + "\"" : '') + (r ? " ySplit=\"" + r + "\"" : ''), "<sheetViews><sheetView workbookViewId=\"0\"><pane" + split + " topLeftCell=\"" + colName(c) + (r + 1) + "\" activePane=\"" + pane + "\" state=\"frozen\"/></sheetView></sheetViews>");
+  cols = !(ws && ws.length)
+    ? ''
+    : "<cols>" + ws.map(function(w, i){
+      if (w) {
+        return "<col min=\"" + (i + 1) + "\" max=\"" + (i + 1) + "\" width=\"" + w + "\" customWidth=\"1\"/>";
+      } else {
+        return '';
+      }
+    }).join('') + "</cols>";
+  ms = validMerges(merges);
+  mergeCells = !ms.length
+    ? ''
+    : "<mergeCells count=\"" + ms.length + "\">" + ms.map(function(it){
+      return "<mergeCell ref=\"" + rangeRef(it) + "\"/>";
+    }).join('') + "</mergeCells>";
+  return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" + dimension + views + cols + "<sheetData>" + rows.join('') + "</sheetData>" + mergeCells + "</worksheet>";
 };
 files = function(data, options){
   var name;
@@ -135,10 +312,10 @@ files = function(data, options){
       body: "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>"
     }, {
       name: 'xl/styles.xml',
-      body: "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"1\"><fill><patternFill patternType=\"none\"/></fill></fills><borders count=\"1\"><border/></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs></styleSheet>"
+      body: "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border/></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf></cellXfs></styleSheet>"
     }, {
       name: 'xl/worksheets/sheet1.xml',
-      body: sheetXml(data, options.forceText)
+      body: sheetXml(data, options)
     }
   ];
 };
@@ -233,7 +410,11 @@ xlsx = function(data, options){
   }
   opt = {
     forceText: options.forceText != null ? !!options.forceText : true,
-    sheetName: options.sheetName
+    sheetName: options.sheetName,
+    merges: options.merges,
+    headerRows: options.headerRows || 0,
+    freeze: options.freeze,
+    colWidths: options.colWidths
   };
   return zip(files(data, opt), options.date);
 };
@@ -261,6 +442,81 @@ parseOption = function(opt){
   };
 };
 obj = {
+  headerFromPaths: function(paths){
+    var depth, rows, res$, i$, i, merges, len$, c, p, j$, r, same, e;
+    depth = Math.max.apply(Math, [1].concat(paths.map(function(it){
+      return it.length;
+    })));
+    res$ = [];
+    for (i$ = 0; i$ < depth; ++i$) {
+      i = i$;
+      res$.push([]);
+    }
+    rows = res$;
+    merges = [];
+    for (i$ = 0, len$ = paths.length; i$ < len$; ++i$) {
+      c = i$;
+      p = paths[i$];
+      for (j$ = 0; j$ < depth; ++j$) {
+        r = j$;
+        rows[r][c] = r < p.length ? p[r] : '';
+      }
+      if (p.length && p.length < depth) {
+        merges.push({
+          s: {
+            r: p.length - 1,
+            c: c
+          },
+          e: {
+            r: depth - 1,
+            c: c
+          }
+        });
+      }
+    }
+    same = function(a, b, r){
+      return a.length > r + 1 && b.length > r + 1 && (function(){
+        var i$, to$, results$ = [];
+        for (i$ = 0, to$ = r; i$ <= to$; ++i$) {
+          results$.push(i$);
+        }
+        return results$;
+      }()).every(function(i){
+        return a[i] === b[i];
+      });
+    };
+    for (i$ = 0; i$ < depth; ++i$) {
+      r = i$;
+      c = 0;
+      while (c < paths.length) {
+        e = c;
+        while (e + 1 < paths.length && same(paths[c], paths[e + 1], r)) {
+          e++;
+        }
+        if (e > c) {
+          merges.push({
+            s: {
+              r: r,
+              c: c
+            },
+            e: {
+              r: r,
+              c: e
+            }
+          });
+          for (j$ = c + 1; j$ <= e; ++j$) {
+            i = j$;
+            rows[r][i] = '';
+          }
+        }
+        c = e + 1;
+      }
+    }
+    return {
+      rows: rows,
+      merges: merges
+    };
+  },
   toString: function(data, delimiter){
     var str;
     delimiter == null && (delimiter = '\t');
@@ -294,16 +550,16 @@ obj = {
     options == null && (options = {});
     ref$ = parseOption(options), forceText = ref$.forceText, engine = ref$.engine;
     if (engine !== 'sheetjs') {
-      return xlsx(data, {
-        forceText: forceText,
-        sheetName: options.sheetName
-      });
+      return xlsx(data, (ref$ = {
+        forceText: forceText
+      }, ref$.sheetName = options.sheetName, ref$.merges = options.merges, ref$.headerRows = options.headerRows, ref$.freeze = options.freeze, ref$.colWidths = options.colWidths, ref$));
     }
     if (!hasXlsx()) {
       throw new Error("XLSX module not found. Please include xlsx.js in your project.");
     }
     workbook = obj.toWorkbook(data, {
-      forceText: forceText
+      forceText: forceText,
+      merges: options.merges
     });
     return new Uint8Array(XLSX.write(workbook, {
       type: 'array',
@@ -326,6 +582,9 @@ obj = {
           }
         }
       }
+    }
+    if (options.merges && options.merges.length) {
+      worksheet['!merges'] = options.merges;
     }
     XLSX.utils.book_append_sheet(workbook, worksheet, "Sheet1");
     return workbook;

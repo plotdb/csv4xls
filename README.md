@@ -50,6 +50,11 @@ csv4xls provides following APIs:
    - HTML options can be passed via `options.html` object (see `toHtml` for available options)
    - If `forceText` is `true` (default for XLSX), all cells are written as text so Excel won't reinterpret values like `"00123"`. Set to `false` to keep native number / boolean types
    - `options.sheetName` sets the worksheet name (default `'Sheet1'`)
+   - `options.merges` merges cells, same format as SheetJS `!merges`: `[{s: {r, c}, e: {r, c}}]` (0-based). ignored by csv / tsv.
+   - `options.headerRows` styles the first N rows as header (bold, centered). builtin engine only.
+   - `options.freeze` keeps `{row, col}` rows / columns visible when scrolling. builtin engine only.
+   - `options.colWidths` sets column widths in characters, or `'auto'` to fit header text (8 ~ 40). builtin engine only.
+ - `headerFromPaths(paths)` - build multi-level header rows from column paths such as `['成員', '第 1 位', '姓名']`. returns `{rows, merges}`, ready for `options.merges`.
  - `toHref(data, options = {delimiter: '\t', format: 'auto', forceText: true})` - same as `toBlob` but return a corresponding object url.
  - `toHtml(data, options = {})` - convert given 2D array to HTML table format.
    - `options.tableClass` - CSS class for the table (default: 'csv4xls-table')

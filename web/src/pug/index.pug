@@ -16,6 +16,23 @@ html
           li: a(ld="link",data-type="csv",href="#",download="output.csv") CSV
           li: a(ld="link",data-type="xls-html",href="#",download="output.xls") HTML, in XLS
       .mb-4
+        h5 Multi-level header
+        p.text-muted.
+          sample data with nested column paths ( e.g. 團隊成員 / 第 1 筆 / 姓名 ), converted by
+          #[code headerFromPaths]. toggle options and download to compare.
+        .mb-2
+          each o in [["merges","merges"],["headerRows","headerRows ( bold, centered )"],["freeze","freeze header rows"],["colWidths","colWidths: auto"]]
+            .form-check.form-check-inline
+              input.form-check-input(type="checkbox",ld="opt",data-name=o[0],id="opt-"+o[0],checked)
+              label.form-check-label(for="opt-"+o[0])= o[1]
+        ul
+          li: a(ld="nested",data-type="xlsx",href="#",download="nested.xlsx") XLSX
+          li: a(ld="nested",data-type="xlsx",data-engine="sheetjs",href="#",download="nested-sheetjs.xlsx") XLSX (SheetJS, merges only)
+          li: a(ld="nested",data-type="csv",href="#",download="nested.csv") CSV ( merges ignored )
+          li: a(ld="nested",data-type="tsv",href="#",download="nested.tsv") TSV ( merges ignored )
+        .small.text-muted header rows / merges:
+        pre.small.border.p-2(ld="nested-info")
+      .mb-4
         div Generated html fragment:
         iframe.w-100.border(ld="iframe")
     +script([

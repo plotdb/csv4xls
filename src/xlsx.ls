@@ -62,26 +62,97 @@ sheet-name = (name) ->
   ret = ('' + (name or 'Sheet1')).replace(/[\[\]:*?\/\\]/g, ' ').substring(0, 31)
   if ret.trim! => ret else 'Sheet1'
 
-cell = (v, ref, force-text) ->
-  return '' if !v? or v == ''
+# `s` is the cellXfs index; 1 is the header style ( bold, centered ), see styles.xml below.
+cell = (v, ref, force-text, style) ->
+  s = if style => " s=\"#style\"" else ''
+  # header cells are kept even when empty, so merged areas get the style too.
+  if !v? or v == '' => return if style => "<c r=\"#ref\"#s/>" else ''
   if !force-text
     if typeof(v) == \number
       return '' if !isFinite(v)
-      return "<c r=\"#ref\"><v>#v</v></c>"
-    if typeof(v) == \boolean => return "<c r=\"#ref\" t=\"b\"><v>#{if v => 1 else 0}</v></c>"
-  s = if v instanceof Date => v.toISOString! else '' + v
-  "<c r=\"#ref\" t=\"inlineStr\"><is><t xml:space=\"preserve\">#{esc s}</t></is></c>"
+      return "<c r=\"#ref\"#s><v>#v</v></c>"
+    if typeof(v) == \boolean => return "<c r=\"#ref\"#s t=\"b\"><v>#{if v => 1 else 0}</v></c>"
+  str = if v instanceof Date => v.toISOString! else '' + v
+  "<c r=\"#ref\"#s t=\"inlineStr\"><is><t xml:space=\"preserve\">#{esc str}</t></is></c>"
 
-sheet-xml = (data, force-text) ->
-  rows = for row, i in data
-    cells = [cell(v, col-name(j) + (i + 1), force-text) for v, j in (row or [])]
-    "<row r=\"#{i + 1}\">#{cells.join ''}</row>"
+# display width of text: CJK and other wide characters count as 2.
+text-width = (v) ->
+  str = if v? => '' + v else ''
+  str.split('\n').reduce(((acc, line) ->
+    w = 0
+    for ch in line => w += if ch.charCodeAt(0) > 0x2e7f => 2 else 1
+    Math.max acc, w
+  ), 0)
+
+# `auto`: fit header text of each column, within 8 ~ 40 characters.
+# merged header cells span multiple columns, so they are not counted.
+col-widths = (data, {col-widths, header-rows = 0, merges = []}) ->
+  if Array.isArray(col-widths) => return col-widths
+  if col-widths != \auto => return null
   width = data.reduce(((acc, row) -> Math.max acc, (row or []).length), 0)
+  spanned = {}
+  for m in merges when m.e.c > m.s.c => for r from m.s.r to m.e.r => spanned["#r,#{m.s.c}"] = true
+  rows = data.slice 0, (header-rows or 1)
+  for c from 0 til width
+    w = rows.reduce(((acc, row, r) -> if spanned["#r,#c"] => acc else Math.max acc, text-width((row or [])[c])), 0)
+    Math.min 40, Math.max(8, w + 2)
+
+# header row heights ( in points ) fitting wrapped text, given column widths.
+# viewers auto-fit merged cells poorly ( e.g., a tall text spanning rows stretches only the first row ),
+# so heights are written explicitly. a cell merged across rows shares the height of those rows.
+row-heights = (data, {header-rows, widths, merges}) ->
+  line = 15
+  hs = [line for r from 0 til header-rows]
+  span = {}
+  for m in merges => span["#{m.s.r},#{m.s.c}"] = m
+  cells = []
+  for r from 0 til header-rows
+    for v, c in (data[r] or []) when v? and v != ''
+      m = span["#r,#c"] or {s: {r, c}, e: {r, c}}
+      w = [m.s.c to m.e.c].reduce(((a, i) -> a + (widths[i] or 8)), 0)
+      lines = Math.min 6, Math.ceil(text-width(v) / Math.max(1, w - 1)) >? 1
+      cells.push {s: m.s.r, e: Math.min(m.e.r, header-rows - 1), h: lines * line}
+  # single-row cells first, then multi-row ones grow their last row if still short.
+  cells.sort (a, b) -> (a.e - a.s) - (b.e - b.s)
+  for {s, e, h} in cells
+    have = [s to e].reduce(((a, r) -> a + hs[r]), 0)
+    if have < h => hs[e] += h - have
+  hs
+
+range-ref = ({s, e}) -> "#{col-name s.c}#{s.r + 1}:#{col-name e.c}#{e.r + 1}"
+
+# a 1x1 merge is meaningless, and excel refuses overlapping ones, so callers should avoid them.
+valid-merges = (merges = []) ->
+  merges.filter -> it and it.s and it.e and (it.e.r > it.s.r or it.e.c > it.s.c)
+
+sheet-xml = (data, {force-text, header-rows = 0, merges, freeze, col-widths: cw} = {}) ->
+  width = data.reduce(((acc, row) -> Math.max acc, (row or []).length), 0)
+  ws = col-widths data, {col-widths: cw, header-rows, merges: (merges or [])}
+  hs = if ws and header-rows => row-heights(data, {header-rows, widths: ws, merges: valid-merges(merges)}) else []
+  rows = for row, i in data
+    style = if i < header-rows => 1 else 0
+    # header rows are padded to full width, so every header cell gets the style.
+    len = if style => width else (row or []).length
+    cells = [cell((row or [])[j], col-name(j) + (i + 1), force-text, style) for j from 0 til len]
+    ht = if hs[i] => " ht=\"#{hs[i]}\" customHeight=\"1\"" else ''
+    "<row r=\"#{i + 1}\"#ht>#{cells.join ''}</row>"
   dimension =
     if data.length and width => "<dimension ref=\"A1:#{col-name(width - 1)}#{data.length}\"/>"
     else "<dimension ref=\"A1\"/>"
+  # element order matters in OOXML: dimension, sheetViews, cols, sheetData, mergeCells.
+  views = if !(freeze and (freeze.row or freeze.col)) => ''
+  else
+    [r, c] = [freeze.row or 0, freeze.col or 0]
+    pane = if r and c => \bottomRight else if r => \bottomLeft else \topRight
+    split = (if c => " xSplit=\"#c\"" else '') + (if r => " ySplit=\"#r\"" else '')
+    """<sheetViews><sheetView workbookViewId="0"><pane#split topLeftCell="#{col-name c}#{r + 1}" activePane="#pane" state="frozen"/></sheetView></sheetViews>"""
+  cols = if !(ws and ws.length) => ''
+  else "<cols>#{ws.map((w, i) -> if w => "<col min=\"#{i + 1}\" max=\"#{i + 1}\" width=\"#w\" customWidth=\"1\"/>" else '').join ''}</cols>"
+  ms = valid-merges merges
+  merge-cells = if !ms.length => ''
+  else "<mergeCells count=\"#{ms.length}\">#{ms.map(-> "<mergeCell ref=\"#{range-ref it}\"/>").join ''}</mergeCells>"
   """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-  <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">#dimension<sheetData>#{rows.join ''}</sheetData></worksheet>"""
+  <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">#dimension#views#cols<sheetData>#{rows.join ''}</sheetData>#merge-cells</worksheet>"""
 
 # [content_types] must list every part, otherwise excel reports a corrupt file.
 files = (data, options) ->
@@ -99,12 +170,13 @@ files = (data, options) ->
     * name: 'xl/_rels/workbook.xml.rels'
       body: """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
       <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"""
-    # no styling is used, but excel expects a styles part to exist.
+    # excel expects a styles part to exist. cellXfs 0 is the default, 1 is for header rows.
+    # fills must start with `none` and `gray125`, which excel reserves.
     * name: 'xl/styles.xml'
       body: """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-      <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>"""
+      <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf></cellXfs></styleSheet>"""
     * name: 'xl/worksheets/sheet1.xml'
-      body: sheet-xml data, options.force-text
+      body: sheet-xml data, options
   ]
 
 # minimal STORE-mode zip writer ( no compression, no zip64 ).
@@ -181,11 +253,19 @@ zip = (entries, date) ->
 #    numbers / booleans keep their native types.
 #  - options.sheetName ( default "Sheet1" )
 #  - options.date: timestamp stored in zip entries; useful for deterministic output.
+#  - options.merges: merged ranges, same format as sheetjs `!merges`: `[{s: {r, c}, e: {r, c}}]`, 0-based.
+#  - options.headerRows: amount of leading rows styled as header ( bold, centered ).
+#  - options.freeze: `{row, col}`, amount of rows / columns kept visible when scrolling.
+#  - options.colWidths: column widths in characters, or `auto` to fit header text.
 xlsx = (data, options = {}) ->
   if !Array.isArray(data) => throw new Error("xlsx: data must be a 2D array")
   opt =
     force-text: if options.force-text? => !!options.force-text else true
     sheet-name: options.sheet-name
+    merges: options.merges
+    header-rows: options.header-rows or 0
+    freeze: options.freeze
+    col-widths: options.col-widths
   zip files(data, opt), options.date
 
 xlsx.mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

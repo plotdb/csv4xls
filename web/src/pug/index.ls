@@ -14,11 +14,48 @@ for i from 0 til rows
     )
   data.push line
 
+# multi-level header sample: each column has a path, the last level is the field name.
+members = [<[周懷恩 0912-000001 技術總監]>, <[林品瑄 0912-000002 田野統籌]>, <[王小明 0912-000003 設計]>]
+budget = [['VPS 定位服務', 180000], ['前端開發', 425000]]
+paths = [[\編號], [\計畫名稱]]
+for i from 1 to members.length => for f in <[姓名 電話 職稱]> => paths.push [\團隊成員, "第 #i 筆", f]
+paths.push [\預算, \總金額]
+for i from 1 to budget.length => for f in <[項目 金額]> => paths.push [\預算, "第 #i 列", f]
+nested-rows = for k from 1 to 5
+  # later projects have fewer members, leaving empty cells as real exports do.
+  ms = members.slice 0, (4 - (k % 3) - 1) >? 1
+  [k, "測試計畫 #k"] ++ [0 til members.length].flatMap((i) -> if ms[i] => ms[i] else ['', '', '']) ++
+    [budget.reduce(((a, b) -> a + b.1), 0)] ++ budget.flatMap(-> it)
+
+opts = {merges: true, header-rows: true, freeze: true, col-widths: true}
+nested = (format, engine) ->
+  {rows: head, merges} = csv4xls.header-from-paths paths
+  data: head ++ nested-rows
+  options:
+    format: format
+    engine: engine
+    merges: if opts.merges => merges
+    header-rows: if opts.header-rows => head.length
+    freeze: if opts.freeze => {row: head.length}
+    col-widths: if opts.col-widths => \auto
+
 console.log csv4xls.to-string(data)
 console.log data
 view = new ldview do
   root: document.body
+  action: change: opt: ({node}) ->
+    opts[node.dataset.name] = node.checked
+    view.render!
   handler:
+    nested: ({node}) ->
+      {data, options} = nested node.dataset.type, node.dataset.engine
+      if node._href => URL.revokeObjectURL node._href
+      node.setAttribute \href, (node._href = csv4xls.to-href data, options)
+    "nested-info": ({node}) ->
+      {data, options} = nested \xlsx
+      head = data.slice 0, (csv4xls.header-from-paths(paths).rows.length)
+      node.textContent = head.map(-> it.map(-> it or '·').join ' | ').join('\n') + "\n\nmerges: " +
+        (options.merges or []).map(-> "(#{it.s.r},#{it.s.c})-(#{it.e.r},#{it.e.c})").join(' ')
     link: ({node}) ->
       type = node.dataset.type
       node.setAttribute \href, csv4xls.to-href data, do
